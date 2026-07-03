@@ -1,4 +1,6 @@
 import './hmr.js'
+import './hmr-asset.js'
+import './invalidation-parent.js'
 import assetUrl from './asset.png'
 import WorkerQuery from './worker-query.js?worker'
 
@@ -17,6 +19,10 @@ const workerUrl = new Worker(new URL('./worker-url.js', import.meta.url), {
 workerUrl.postMessage('ping')
 workerUrl.addEventListener('message', (e) => {
   text('.worker-url', e.data)
+})
+
+document.querySelector('#load-dynamic').addEventListener('click', () => {
+  import('./dynamic.js')
 })
 
 function text(el, text) {

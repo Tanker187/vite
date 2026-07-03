@@ -18,7 +18,7 @@ overrides:
 patchedDependencies:
   "sirv@3.0.2": "patches/sirv@3.0.2.patch"
   "chokidar@3.6.0": "patches/chokidar@3.6.0.patch"
-  "dotenv-expand@12.0.3": "patches/dotenv-expand@12.0.3.patch"
+  "dotenv-expand@13.0.0": "patches/dotenv-expand@13.0.0.patch"
 peerDependencyRules:
   allowedVersions:
     vite: "*"
@@ -44,6 +44,12 @@ allowBuilds:
   unrs-resolver: true
   workerd: true
 
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - rolldown
+  - '@rolldown/binding-*'
+  - es-module-lexer@2.3.0
+blockExoticSubdeps: true
 trustPolicy: no-downgrade
 trustPolicyExclude:
   - chokidar@4.0.3 # https://github.com/paulmillr/chokidar/issues/1440

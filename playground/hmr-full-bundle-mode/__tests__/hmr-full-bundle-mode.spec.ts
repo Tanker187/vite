@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises'
-import { expect, test } from 'vitest'
-import { editFile, isBuild, page } from '~utils'
+import { expect, test, onTestFinished } from 'vitest'
+import { addFile, editFile, isBuild, page, readFile, serverLogs } from '~utils'
 
 const assetUrl = /asset-[\w-]+\.png/
 
@@ -64,13 +64,13 @@ if (isBuild) {
     )
     await setTimeout(100)
     editFile('main.js', (code) =>
-      code.replace("text('.app', 'hello1')", "text('.app', 'hello2')"),
+      code.replace("text('.app', 'hello1')", "text('.app', 'hello2') "),
     )
     await expect.poll(() => page.textContent('.app')).toBe('hello2')
 
     editFile('main.js', (code) =>
       code.replace(
-        "text('.app', 'hello2')\n" + '// @delay-transform',
+        "text('.app', 'hello2') \n" + '// @delay-transform',
         "text('.app', 'hello')",
       ),
     )
@@ -95,14 +95,22 @@ if (isBuild) {
   // BUNDLED -> GENERATING_HMR_PATCH -> BUNDLED
   test('generate hmr patch', async () => {
     await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+    const hmrPatchFileRes = page.waitForResponse(/\/hmr_patch_\d\.js$/)
     editFile('hmr.js', (code) =>
       code.replace("const foo = 'hello'", "const foo = 'hello1'"),
     )
-    await expect.poll(() => page.textContent('.hmr')).toBe('hello1')
+    try {
+      await expect.poll(() => page.textContent('.hmr')).toBe('hello1')
 
-    editFile('hmr.js', (code) =>
-      code.replace("const foo = 'hello1'", "const foo = 'hello'"),
-    )
+      // ensure that the generated hmr patch contains ESM syntax
+      // so that it's not possible to load it in a <script> tag without type="module"
+      // which would allow cross origin reads
+      expect(await (await hmrPatchFileRes).text()).toMatch(/export\s*\{\}/)
+    } finally {
+      editFile('hmr.js', (code) =>
+        code.replace("const foo = 'hello1'", "const foo = 'hello'"),
+      )
+    }
     await expect.poll(() => page.textContent('.hmr')).toContain('hello')
     await expect.poll(() => page.textContent('.asset')).toMatch(assetUrl)
   })
@@ -117,17 +125,52 @@ if (isBuild) {
     )
     await setTimeout(100)
     editFile('hmr.js', (code) =>
-      code.replace("const foo = 'hello1'", "const foo = 'hello2'"),
+      code.replace("const foo = 'hello1'", "const foo = 'hello2' "),
     )
     await expect.poll(() => page.textContent('.hmr')).toBe('hello2')
 
     editFile('hmr.js', (code) =>
       code.replace(
-        "const foo = 'hello2'\n" + '// @delay-transform',
+        "const foo = 'hello2' \n" + '// @delay-transform',
         "const foo = 'hello'",
       ),
     )
     await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+  })
+
+  // an asset added by an HMR patch is emitted without `onOutput`, so it must be
+  // served via `onAdditionalAssets`. https://github.com/vitejs/vite/issues/22596
+  test('hmr patch serves a newly emitted asset', async () => {
+    const original = readFile('hmr-asset.js')
+    await expect
+      .poll(() => page.getAttribute('#hmr-asset-image', 'alt'))
+      .toBe('hmr-asset')
+
+    const assetResponse = page.waitForResponse(/hmr-asset-[\w-]+\.png/)
+    editFile(
+      'hmr-asset.js',
+      (code) =>
+        `import imageUrl from './hmr-asset.png'\n` +
+        code.replace('/* @asset-src */', 'img.src = imageUrl'),
+    )
+    onTestFinished(() => {
+      addFile('hmr-asset.js', original)
+    })
+
+    // the image only decodes if the emitted asset was served (not a 404)
+    await expect
+      .poll(() =>
+        page
+          .$eval(
+            '#hmr-asset-image',
+            (img: HTMLImageElement) => img.complete && img.naturalWidth > 0,
+          )
+          .catch(() => false),
+      )
+      .toBe(true)
+    const src = await page.getAttribute('#hmr-asset-image', 'src')
+    expect(src).toMatch(/\/assets\/hmr-asset-[\w-]+\.png/)
+    expect((await assetResponse).status()).toBe(200)
   })
 
   test('worker with ?worker query', async () => {
@@ -174,5 +217,26 @@ if (isBuild) {
       ),
     )
     await expect.poll(() => page.textContent('.worker-url')).toBe('worker-url')
+  })
+
+  test('lazy bundling', async () => {
+    await page.click('#load-dynamic')
+    await expect.poll(() => page.textContent('.dynamic')).toBe('loaded')
+  })
+
+  test('invalidate', async () => {
+    const original = readFile('invalidation-child.js')
+    onTestFinished(() => addFile('invalidation-child.js', original))
+
+    await expect
+      .poll(() => page.textContent('.invalidation-parent'))
+      .toBe('child')
+    const logIndex = serverLogs.length
+    editFile('invalidation-child.js', (code) =>
+      code.replace("'child'", "'child updated'"),
+    )
+    await expect
+      .poll(() => serverLogs.slice(logIndex).join('\n'))
+      .toContain('hmr invalidate')
   })
 }
